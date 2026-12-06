@@ -17,7 +17,7 @@ test('paged history preserves global totals, all open rentals and inventory coun
   const db = await database();
   try {
     await db.exec(`insert into hockey_equipment_items(id,item_code,category,category_label,brand,size,image)
-      values (1,'H1','Helm','Helm','Test','S','original-photo');
+      values (1,'001','Helm','Helm','Test','S','original-photo');
       insert into hockey_rentals(id,renter_name,rented_at,returned_at,paid,fee_total)
       select n,'Test '||n,'2026-01-01',case when n<=70 then '2026-02-01'::date else null end,n%2=0,60 from generate_series(1,72) n;
       insert into hockey_rental_items(rental_id,item_id,returned_at)

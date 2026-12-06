@@ -1,6 +1,6 @@
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync } from 'node:fs';
-export async function database() {
+export async function database(options: { beforeNumberMigration?: (db: PGlite) => Promise<void> } = {}) {
  const db=new PGlite();
  await db.exec(`
  create role anon; create role authenticated; create role service_role bypassrls;
@@ -15,6 +15,8 @@ export async function database() {
  await db.exec(readFileSync('supabase/migrations/20261006103140_contract_mail_outbox.sql','utf8'));
  await db.exec(readFileSync('supabase/migrations/20261006130528_history_summary.sql','utf8'));
  await db.exec(readFileSync('supabase/migrations/20261006133931_signed_rental_deletion.sql','utf8'));
+ await options.beforeNumberMigration?.(db);
+ await db.exec(readFileSync('supabase/migrations/20261206125316_equipment_numbers.sql','utf8'));
  return db;
 }
 export async function mutate(db:PGlite,action:string,data:any) {

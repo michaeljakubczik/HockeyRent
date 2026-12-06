@@ -43,3 +43,11 @@ New equipment photos are resized to at most 800 px on the longest side and compr
 The UI uses `/api/history?page=1`: all open rentals plus 25 completed rentals per page, a global paid revenue total and global counters. Changing history pages reuses already loaded equipment photos. The legacy array response without `page` remains available for older clients. Server-only read functions and indexes are in `20261006130528_history_summary.sql`.
 
 Admin-confirmed rental deletion also removes signed contract records and their mail jobs. Signed contracts still cannot be edited or deleted independently while their rental exists. Archived PDF objects are retained in private storage; deleting a rental does not delete other rentals or equipment.
+
+### Global equipment numbers
+
+Equipment uses a shared numeric inventory code (001, 002, …) for player and goalie gear. `GET /api/items/next-number` is admin-only and suggests the lowest never-used positive number without reserving it. Creation and editing accept an optional `item_code`; an omitted creation code is allocated atomically. Leading zeros are normalized.
+
+The private `hockey_equipment_numbers` ledger permanently reserves successfully assigned numbers, including after hard deletion or editing. Manual 050 does not advance a pending 037; automatic numbering reaches 049 and then skips to 051. Duplicate and stale submissions are rejected with HTTP 409, preserving the user's form. Numbers previously owned by the same existing item can be restored.
+
+Migration `20261206125316_equipment_numbers.sql` renumbers the confirmed dummy inventory in internal-ID order without changing IDs, rental links or archived signed PDFs. It includes retired equipment when reserving numbers. New writes share the existing transaction lock and a unique reservation key; all ledger access and functions are backend-only.

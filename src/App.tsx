@@ -337,6 +337,28 @@ export default function App() {
   });
 
   const [editItem, setEditItem] = useState<EquipmentItem | null>(null);
+  const [suggestedItemCode, setSuggestedItemCode] = useState('');
+  const [manualItemCode, setManualItemCode] = useState<string | null>(null);
+  const [numberRefresh, setNumberRefresh] = useState(0);
+  const [numberLoading, setNumberLoading] = useState(false);
+  const [numberError, setNumberError] = useState('');
+  useEffect(() => {
+    if (!isLoggedIn || currentView !== 'add' || editItem) return;
+    const controller = new AbortController();
+    setNumberLoading(true);
+    setNumberError('');
+    fetch(`${API_BASE}/items/next-number`, { headers: { 'x-admin-password': password }, signal: controller.signal })
+      .then(async res => {
+        if (!res.ok) throw new Error('Die nächste Inventarnummer konnte nicht geladen werden.');
+        const data = await res.json();
+        if (!/^[0-9]{3,8}$/.test(data.item_code)) throw new Error('Ungültiger Nummernvorschlag.');
+        if (!controller.signal.aborted) setSuggestedItemCode(data.item_code);
+      })
+      .catch(err => { if (!controller.signal.aborted) setNumberError(err.message); })
+      .finally(() => { if (!controller.signal.aborted) setNumberLoading(false); });
+    return () => controller.abort();
+  }, [isLoggedIn, currentView, editItem?.id, password, numberRefresh]);
+
   useEffect(() => {
     ++photoGeneration.current;
     setPhotoProcessing(false);
@@ -480,6 +502,7 @@ export default function App() {
       const nextHistory=hydrateRentalImages(historyData.rentals,nextItems);
       if(generation!==fetchGeneration.current) return false;
       setItems(nextItems);
+      setBag(prev => prev.map(item => nextItems.find((current: EquipmentItem) => current.id === item.id) || item));
       setHistory(nextHistory);
       setHistorySummary(historyData.summary);
       setCompletedPage(historyData.page);
@@ -495,6 +518,11 @@ export default function App() {
   const handleAddItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (photoProcessing) return;
+    const itemCode = (manualItemCode ?? suggestedItemCode).trim();
+    if (!/^[0-9]{1,8}$/.test(itemCode) || Number(itemCode) < 1) {
+      setError('Bitte eine gültige Inventarnummer eingeben.');
+      return;
+    }
     if (!newItem.category || !newItem.size || !newItem.brand) {
       setError('Bitte Kategorie, Marke und Größe ausfüllen.');
       return;
@@ -510,16 +538,19 @@ export default function App() {
           'Content-Type': 'application/json',
           'x-admin-password': password
         },
-        body: JSON.stringify({ ...newItem, category_label })
+        body: JSON.stringify({ ...newItem, category_label, item_code: itemCode })
       });
       if (res.ok) {
         sound.play('create');
         setNewItem({ category: 'Helm', size: '', brand: '', image: null, condition_note: '' });
+        setManualItemCode(null);
+        setSuggestedItemCode('');
         await fetchItems(password);
         setCurrentView('available');
       } else {
         const data: ApiResponse = await res.json();
         setError(data.message || 'Fehler beim Speichern');
+        if (res.status === 409) setNumberRefresh(value => value + 1);
       }
     } catch (err) {
       setError('Fehler beim Speichern');
@@ -2036,6 +2067,22 @@ export default function App() {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
                     <div className="space-y-5">
                       <div>
+                        <label htmlFor="equipment-number" className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 ml-1">Inventarnummer</label>
+                        <div className="flex gap-2">
+                          <input id="equipment-number" required type="text" inputMode="numeric" pattern="[0-9]{1,8}" maxLength={8}
+                            value={editItem ? editItem.item_code : (manualItemCode ?? suggestedItemCode)}
+                            onChange={e => editItem ? setEditItem({ ...editItem, item_code: e.target.value }) : setManualItemCode(e.target.value)}
+                            placeholder={numberLoading && !editItem ? 'Wird geladen…' : 'z. B. 037'}
+                            aria-describedby="equipment-number-hint"
+                            className="w-full min-w-0 px-4 py-3 rounded-xl bg-[#181B24] border border-slate-700 text-base md:text-sm text-white focus:ring-2 focus:ring-blue-500 outline-none box-border" />
+                          {!editItem && <button type="button" title="Nächste freie Nummer vorschlagen" aria-label="Nächste freie Inventarnummer vorschlagen"
+                            disabled={numberLoading} onClick={() => { setManualItemCode(null); setNumberRefresh(value => value + 1); }}
+                            className="px-3 rounded-xl border border-slate-700 hover:bg-slate-800 disabled:opacity-40"><RotateCcw className="w-4 h-4" /></button>}
+                        </div>
+                        <p id="equipment-number-hint" className="mt-2 text-xs text-slate-400">{editItem ? 'Nur freie Nummern sind möglich. Die bisherige Nummer bleibt für dieses Teil reserviert.' : 'Nächste freie Nummer, bei Bedarf überschreibbar. Bereits vergebene Nummern bleiben gesperrt.'}</p>
+                        {!editItem && numberError && <p role="alert" className="mt-2 text-xs text-amber-300">{numberError} Du kannst eine Nummer selbst eingeben oder den Vorschlag erneut laden.</p>}
+                      </div>
+                      <div>
                         <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 ml-1">Kategorie</label>
                         <select
                           required
@@ -2139,7 +2186,7 @@ export default function App() {
                       <div className="pt-2">
                         <button
                           type="submit"
-                          disabled={loading || photoProcessing}
+                          disabled={loading || photoProcessing || (!editItem && !(manualItemCode ?? suggestedItemCode).trim())}
                           className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold py-4 rounded-2xl shadow-lg transition-all active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
                         >
                           {photoProcessing ? 'Foto wird vorbereitet...' : loading ? 'Speichert...' : (

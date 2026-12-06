@@ -174,12 +174,22 @@ export async function createApp(options: { supabase?: any; password?: string; ma
     }
   });
 
+  app.get('/api/items/next-number',authHeader,run(async(_req,res)=>{
+    res.json({ item_code: await rpc('hockey_next_item_code', {}) });
+  }));
+  function requestedItemCode(value: unknown): string | undefined {
+    if (value === undefined || value === null || value === '') return undefined;
+    if (typeof value !== 'string' || !/^[0-9]{1,8}$/.test(value.trim()) || Number(value.trim()) < 1) {
+      throw new HttpError(400,'Inventarnummer muss eine ganze Zahl zwischen 1 und 99999999 sein.');
+    }
+    return value.trim();
+  }
   app.post('/api/items',authHeader,run(async(req,res)=>{
     const category=text(req.body.category,'Kategorie');
     if (!CATEGORY_PREFIXES[category]) throw new HttpError(400,'Unbekannte Kategorie');
     res.json(await rpc('hockey_mutate_rental',{p_action:'create_item',p_data:{
       category,category_label:category,brand:text(req.body.brand,'Marke'),size:text(req.body.size,'Größe'),
-      prefix:CATEGORY_PREFIXES[category],image:req.body.image || null,condition_note:req.body.condition_note || null
+      item_code:requestedItemCode(req.body.item_code),image:req.body.image || null,condition_note:req.body.condition_note || null
     }}));
   }));
 
@@ -187,6 +197,7 @@ export async function createApp(options: { supabase?: any; password?: string; ma
     const category=text(req.body.category,'Kategorie');
     if(!CATEGORY_PREFIXES[category]) throw new HttpError(400,'Unbekannte Kategorie');
     res.json(await rpc('hockey_mutate_rental',{p_action:'edit_item',p_data:{id:positiveId(req.params.id),category,
+      ...(requestedItemCode(req.body.item_code) !== undefined ? {item_code:requestedItemCode(req.body.item_code)} : {}),
       category_label:category,size:text(req.body.size,'Größe'),brand:text(req.body.brand,'Marke'),image:req.body.image||null,condition_note:req.body.condition_note||null}}));
   }));
 
