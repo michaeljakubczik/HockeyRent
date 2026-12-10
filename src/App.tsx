@@ -42,6 +42,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { EquipmentItem, View, Rental, EquipmentCategory, RentalContract, ContractEquipmentSnapshotItem } from './types';
 import { CONTRACT_SECTIONS, CONTRACT_CONFIRMATION, CONTRACT_META, VEREIN_INFO } from './contractTemplate';
+import { bagCategory, emptiedBagCategories, replaceBagSelection } from './bagSelection';
 import { compressEquipmentPhoto } from './equipmentPhoto';
 import { hydrateRentalImages } from './rentalImages';
 import { useButtonSound, SoundToggle } from './components/ButtonSound';
@@ -208,6 +209,8 @@ export default function App() {
   const photoGeneration = useRef(0);
   const [publicItems, setPublicItems] = useState<Partial<EquipmentItem>[]>([]);
   const [bag, setBag] = useState<EquipmentItem[]>([]);
+  const [bagExchange, setBagExchange] = useState<EquipmentItem | null>(null);
+  const previousBag = useRef<EquipmentItem[]>([]);
   const [confirmDelete, setConfirmDelete] = useState<{
     type: 'item' | 'history';
     id: number;
@@ -265,7 +268,7 @@ export default function App() {
     rental: Rental;
   } | null>(null);
 
-  // Zielkategorie für automatisches Scrollen (ausschließlich beim Start eines Austauschs)
+  // Zielkategorie für automatisches Scrollen beim Austausch aus Tasche oder Ausleihe
   const [autoScrollTargetCategory, setAutoScrollTargetCategory] = useState<string | null>(null);
   const categoryRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -276,6 +279,24 @@ export default function App() {
 
   // Accordion state for inventory categories: map category name -> isCollapsed (boolean)
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    const emptied = emptiedBagCategories(previousBag.current, bag);
+    previousBag.current = bag;
+    if (emptied.length) setCollapsedCategories(prev => {
+      const next = { ...prev };
+      emptied.forEach(category => { next[category] = false; });
+      return next;
+    });
+  }, [bag]);
+  useEffect(() => {
+    if (bagExchange && currentView !== 'available') {
+      setBagExchange(null);
+      setCategoryFilter('all');
+      setStatusFilter('all');
+      setAutoScrollTargetCategory(null);
+    }
+  }, [currentView, bagExchange?.id]);
+
 
   // Accordion state for rental cards: map rental id -> isExpanded (boolean, default false)
   const [expandedRentals, setExpandedRentals] = useState<Record<number, boolean>>({});
@@ -303,6 +324,7 @@ export default function App() {
   // Filter Pipeline: items -> Status -> Category
   const displayedItems = items.filter(item => {
     if (item.is_deleted) return false;
+    if (bagExchange && (bagCategory(item) !== bagCategory(bagExchange) || item.status !== 'verfügbar' || bag.some(selected => selected.id === item.id))) return false;
     if (!itemBelongsToEquipmentGroup(item, equipmentGroupFilter)) return false;
 
     // Im Spezialmodus (Austausch oder Teil hinzufügen) ausschließlich verfügbare Teile
@@ -1099,6 +1121,44 @@ export default function App() {
   };
 
   // Toggle item in bag and auto-collapse the corresponding category accordion section
+  const startBagExchange = (oldItem: EquipmentItem) => {
+    setBundleExchange(null);
+    setBundleAdd(null);
+    setBagExchange(oldItem);
+    const category = bagCategory(oldItem);
+    setEquipmentGroupFilter(itemBelongsToEquipmentGroup(oldItem, 'goalie') ? 'goalie' : 'player');
+    setCategoryFilter('all');
+    setStatusFilter('verfügbar');
+    setCollapsedCategories(prev => ({ ...prev, [category]: false }));
+    setCurrentView('available');
+    setAutoScrollTargetCategory(category);
+  };
+
+  const cancelBagExchange = () => {
+    setBagExchange(null);
+    setAutoScrollTargetCategory(null);
+    setCategoryFilter('all');
+    setStatusFilter('all');
+    setCurrentView('bag');
+  };
+
+  const selectBagReplacement = (replacement: EquipmentItem) => {
+    if (!bagExchange) return;
+    try {
+      const current = items.find(item => item.id === replacement.id);
+      if (!current) throw new Error('Dieses Teil ist nicht mehr im Bestand.');
+      const nextBag = replaceBagSelection(bag, bagExchange.id, current);
+      sound.prepare();
+      setBag(nextBag);
+      setCollapsedCategories(prev => ({ ...prev, [bagCategory(current)]: true }));
+      cancelBagExchange();
+      setError(null);
+      sound.play('bag');
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Das Teil konnte nicht getauscht werden.');
+    }
+  };
+
   const toggleBag = (item: EquipmentItem) => {
     const isCurrentlyInBag = bag.some(i => i.id === item.id);
     const cat = item.category_label || item.category;
@@ -1469,6 +1529,16 @@ export default function App() {
                 </div>
               )}
 
+              {bagExchange && (
+                <div className="bg-[#181B24] border-2 border-blue-500 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-white flex items-center gap-2"><ArrowRightLeft className="w-5 h-5 shrink-0" />Teil in der Tasche tauschen</h3>
+                    <p className="text-sm text-blue-200 mt-1">{bagExchange.item_code} · {bagExchange.brand} · {bagCategory(bagExchange)}: Wähle einen Ersatz. Dein bisheriges Teil bleibt bis zur Auswahl in der Tasche.</p>
+                  </div>
+                  <button type="button" onClick={cancelBagExchange} className="px-4 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm font-bold hover:bg-slate-700">Abbrechen</button>
+                </div>
+              )}
+
               {/* Spezialmodus: Teil hinzufügen */}
               {bundleAdd && (
                 <div className="bg-[#181B24] border-2 border-emerald-500 rounded-2xl p-4 shadow-xl flex flex-wrap items-center justify-between gap-3">
@@ -1514,7 +1584,7 @@ export default function App() {
               </div>
 
               {/* Kompakte Bestandszahlen & Statusfilter (nur im Normalmodus) */}
-              {!(bundleExchange || bundleAdd) && (
+              {!(bundleExchange || bundleAdd || bagExchange) && (
               <div className="grid grid-cols-3 gap-2 sm:gap-3">
                 <button
                   type="button"
@@ -1619,7 +1689,7 @@ export default function App() {
                 <EmptyState 
                   icon={<Package className="w-12 h-12 text-slate-500" />} 
                   message={
-                    hasActiveExtraFilters || statusFilter !== 'all'
+                    bagExchange ? "Für diese Kategorie ist aktuell kein weiteres verfügbares Teil vorhanden." : hasActiveExtraFilters || statusFilter !== 'all'
                       ? "Für diese Filterkombination wurden keine Ausrüstungsteile gefunden."
                       : "Kein Equipment im Bestand vorhanden."
                   } 
@@ -1716,6 +1786,7 @@ export default function App() {
                               category={category}
                               items={catItems}
                               bag={bag}
+                              onSelectBagReplacement={bagExchange ? selectBagReplacement : undefined}
                               bundleExchange={bundleExchange}
                               bundleAdd={bundleAdd}
                               onSelectExchange={handleSelectExchangeReplacement}
@@ -1797,9 +1868,12 @@ export default function App() {
                         <div className="flex-grow min-w-0">
                           <div className="flex items-center justify-between">
                             <h4 className="font-bold text-white truncate">{item.category_label}</h4>
-                            <button onClick={() => removeFromBag(item.id)} className="text-slate-400 hover:text-red-400 transition-all p-1 cursor-pointer">
-                              <X className="w-5 h-5" />
-                            </button>
+                            <div className="flex shrink-0 items-center gap-1 ml-2">
+                              <button type="button" onClick={() => startBagExchange(item)} title="Teil tauschen" aria-label={`${item.item_code} tauschen`}
+                                className="text-slate-400 hover:text-blue-400 transition-all p-1 cursor-pointer"><ArrowRightLeft className="w-5 h-5" /></button>
+                              <button type="button" onClick={() => removeFromBag(item.id)} title="Aus Tasche entfernen" aria-label={`${item.item_code} aus Tasche entfernen`}
+                                className="text-slate-400 hover:text-red-400 transition-all p-1 cursor-pointer"><X className="w-5 h-5" /></button>
+                            </div>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 mt-1">
                             <span className="text-xs text-slate-300 font-medium">{item.brand}</span>
@@ -2651,6 +2725,7 @@ interface CategoryGalleryRowProps {
     rentalId: number;
     rental: Rental;
   } | null;
+  onSelectBagReplacement?: (item: EquipmentItem) => void;
   onSelectExchange?: (item: EquipmentItem) => void;
   onSelectAdd?: (item: EquipmentItem) => void;
   onRent: (item: EquipmentItem) => void;
@@ -2667,6 +2742,7 @@ const CategoryGalleryRow: React.FC<CategoryGalleryRowProps> = ({
   bag,
   bundleExchange,
   bundleAdd,
+  onSelectBagReplacement,
   onSelectExchange,
   onSelectAdd,
   onRent,
@@ -2760,8 +2836,8 @@ const CategoryGalleryRow: React.FC<CategoryGalleryRowProps> = ({
           >
             <ItemCard
               item={item}
-              exchangeMode={!!bundleExchange}
-              onSelectExchange={bundleExchange && onSelectExchange ? () => onSelectExchange(item) : undefined}
+              exchangeMode={!!bundleExchange || !!onSelectBagReplacement}
+              onSelectExchange={onSelectBagReplacement ? () => onSelectBagReplacement(item) : bundleExchange && onSelectExchange ? () => onSelectExchange(item) : undefined}
               addMode={!!bundleAdd}
               onSelectAdd={bundleAdd && onSelectAdd ? () => onSelectAdd(item) : undefined}
               onRent={() => onRent(item)}
