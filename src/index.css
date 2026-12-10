@@ -92,3 +92,6 @@ button:not(:disabled):active {
   filter: brightness(1.08);
   transition: transform 70ms ease, filter 70ms ease;
 }
+
+/* Keep desktop content aligned when short lists lose their scrollbar. */
+html { scrollbar-gutter: stable; }

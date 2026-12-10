@@ -45,6 +45,7 @@ import { CONTRACT_SECTIONS, CONTRACT_CONFIRMATION, CONTRACT_META, VEREIN_INFO } 
 import { compressEquipmentPhoto } from './equipmentPhoto';
 import { hydrateRentalImages } from './rentalImages';
 import { useButtonSound, SoundToggle } from './components/ButtonSound';
+import { ActionNotifications } from './components/ActionNotifications';
 import { ContractDeliveryStatus } from './components/ContractDeliveryStatus';
 
 const API_BASE = '/api';
@@ -224,6 +225,8 @@ export default function App() {
   const [rentalsSubTab, setRentalsSubTab] = useState<'active' | 'completed'>('active');
 
   const [loading, setLoading] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const deleteLock = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const fetchGeneration = useRef(0);
@@ -1056,34 +1059,41 @@ export default function App() {
   };
 
   const executeDelete = async () => {
-    if (!confirmDelete) return;
+    if (!confirmDelete || deleteLock.current) return;
+    deleteLock.current = true;
+    setDeleting(true);
     sound.prepare();
     actionHaptic('tap');
     const { type, id } = confirmDelete;
-    setConfirmDelete(null);
-    
     setLoading(true);
     setError(null);
+    setSuccess(null);
     try {
       const endpoint = type === 'item' ? `/items/${id}` : `/rentals/${id}`;
       const res = await fetch(`${API_BASE}${endpoint}`, {
         method: 'DELETE',
         headers: { 'x-admin-password': password }
       });
-      if (res.ok) {
-        if (!await fetchItems(password)) { setSuccess(null); return; }
-        actionHaptic('success');
-        sound.play('delete');
-        setSuccess('Änderung gespeichert.');
-        setTimeout(() => setSuccess(null), 2000);
-      } else {
-        const data: ApiResponse = await res.json();
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
         actionHaptic('error');
-        setError(data.message || 'Fehler beim Löschen');
+        setError(data?.message || 'Fehler beim Löschen');
+        return;
       }
-    } catch (err) {
-      setError('Fehler beim Löschen');
+      actionHaptic('success');
+      sound.play('delete');
+      const refreshed = await fetchItems(password);
+      setConfirmDelete(null);
+      if (refreshed) {
+        setSuccess(type === 'item' ? 'Teil aus dem Bestand entfernt.' : 'Ausleihe gelöscht.');
+        setTimeout(() => setSuccess(null), 3000);
+      }
+      // A refresh failure already has an error message. Never offer deletion again.
+    } catch {
+      setError('Löschen konnte nicht bestätigt werden. Bitte die Ansicht aktualisieren, bevor du es erneut versuchst.');
     } finally {
+      deleteLock.current = false;
+      setDeleting(false);
       setLoading(false);
     }
   };
@@ -1398,30 +1408,8 @@ export default function App() {
       </header>
 
       <main className="max-w-5xl mx-auto px-4 py-6 md:py-8">
-        {success && <div role="status" className="mb-4 rounded-2xl border border-emerald-700 bg-emerald-950/60 p-4 text-sm text-emerald-200">{success}</div>}
-        {/* Error Messages */}
-        <AnimatePresence>
-          {error && (
-            <motion.div 
-              initial={{ opacity: 0, y: -20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -20 }}
-              className="mb-6 p-4 bg-red-950/70 border border-red-800/80 rounded-2xl text-red-200 flex items-center justify-between shadow-lg"
-            >
-              <div className="flex items-center gap-2.5">
-                <XCircle className="w-5 h-5 text-red-400 flex-shrink-0" />
-                <span className="font-medium text-sm">{error}</span>
-              </div>
-              <button 
-                onClick={() => setError(null)} 
-                className="text-red-400 hover:text-red-200 p-1 cursor-pointer"
-                title="Fehler schließen"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
+        <ActionNotifications success={success} error={error}
+          onDismissSuccess={() => setSuccess(null)} onDismissError={() => setError(null)} />
 
         {/* Content Area */}
         <AnimatePresence mode="wait">
@@ -2440,7 +2428,8 @@ export default function App() {
             title={confirmDelete.title}
             message={confirmDelete.message}
             onConfirm={executeDelete}
-            onCancel={() => setConfirmDelete(null)}
+            isSubmitting={deleting}
+            onCancel={() => { if (!deleteLock.current) setConfirmDelete(null); }}
           />
         )}
       </AnimatePresence>
@@ -5175,7 +5164,8 @@ function ConfirmModal({
   onCancel, 
   confirmText = "Löschen", 
   cancelText = "Abbrechen",
-  isDanger = true 
+  isDanger = true,
+  isSubmitting = false
 }: { 
   show: boolean, 
   title: string, 
@@ -5184,12 +5174,13 @@ function ConfirmModal({
   onCancel: () => void,
   confirmText?: string,
   cancelText?: string,
-  isDanger?: boolean
+  isDanger?: boolean,
+  isSubmitting?: boolean
 }) {
   if (!show) return null;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+    <div role="dialog" aria-modal="true" aria-label={title} aria-busy={isSubmitting} className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
       <motion.div 
         initial={{ opacity: 0, scale: 0.9 }}
         animate={{ opacity: 1, scale: 1 }}
@@ -5200,18 +5191,18 @@ function ConfirmModal({
         <p className="text-slate-300 mb-6 text-sm leading-relaxed">{message}</p>
         <div className="flex gap-3">
           <button 
-            onClick={onCancel}
-            className="flex-1 py-3 bg-[#181B24] hover:bg-[#282D3B] text-slate-300 border border-slate-700 font-bold rounded-xl transition-all cursor-pointer"
+            type="button" disabled={isSubmitting} onClick={onCancel}
+            className="flex-1 py-3 disabled:opacity-50 disabled:cursor-wait bg-[#181B24] hover:bg-[#282D3B] text-slate-300 border border-slate-700 font-bold rounded-xl transition-all cursor-pointer"
           >
             {cancelText}
           </button>
           <button 
-            onClick={onConfirm}
-            className={`flex-1 py-3 font-bold rounded-xl text-white transition-all shadow-md cursor-pointer ${
+            type="button" disabled={isSubmitting} onClick={onConfirm}
+            className={`flex-1 py-3 flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-wait font-bold rounded-xl text-white transition-all shadow-md cursor-pointer ${
               isDanger ? 'bg-red-600 hover:bg-red-500' : 'bg-blue-600 hover:bg-blue-500'
             }`}
           >
-            {confirmText}
+            {isSubmitting ? <><Loader2 aria-hidden="true" className="w-4 h-4 animate-spin" /><span role="status">Wird gelöscht …</span></> : confirmText}
           </button>
         </div>
       </motion.div>

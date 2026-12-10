@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 
 const preferenceKey = 'hockey_button_sound_v1';
+const soundLevel = 0.25; // All effects are substantially quieter; mute preference is unchanged.
 type SoundKind = 'click' | 'delete' | 'return' | 'money' | 'bag' | 'create';
 
 // Quiet, local effects: no downloaded recordings or additional network requests.
@@ -24,7 +25,7 @@ function synthesize(audio: AudioContext, kind: SoundKind) {
     filter.frequency.exponentialRampToValueAtTime(endFrequency, now + duration);
     const gain = audio.createGain();
     gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(level, now + Math.min(0.015, duration / 5));
+    gain.gain.linearRampToValueAtTime(level * soundLevel, now + Math.min(0.015, duration / 5));
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     source.connect(filter); filter.connect(gain); gain.connect(audio.destination);
     source.onended = () => { source.disconnect(); filter.disconnect(); gain.disconnect(); };
@@ -37,7 +38,7 @@ function synthesize(audio: AudioContext, kind: SoundKind) {
     source.frequency.exponentialRampToValueAtTime(endFrequency, now + delay + duration);
     const gain = audio.createGain();
     gain.gain.setValueAtTime(0, now + delay);
-    gain.gain.linearRampToValueAtTime(level, now + delay + 0.003);
+    gain.gain.linearRampToValueAtTime(level * soundLevel, now + delay + 0.003);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + duration);
     source.connect(gain); gain.connect(audio.destination);
     source.onended = () => { source.disconnect(); gain.disconnect(); };
